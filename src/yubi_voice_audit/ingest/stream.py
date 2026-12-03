@@ -94,9 +94,10 @@ class DeadLetterQueue:
             return tuple(self._records)
 
     def push(self, line_number: int, error: str, raw_line: str) -> DeadLetterRecord:
-        """Redact raw payload and record malformed input entry."""
+        """Redact both error text and raw payload before recording malformed input entry."""
         safe_preview = redact_text(raw_line.strip())[:500]
-        entry = DeadLetterRecord(line_number=line_number, error=error, raw_preview=safe_preview)
+        safe_error = redact_text(error.strip())[:500]
+        entry = DeadLetterRecord(line_number=line_number, error=safe_error, raw_preview=safe_preview)
         with self._lock:
             self._records.append(entry)
             if self._path is not None:
@@ -136,7 +137,14 @@ def ingest_lines(
             if not isinstance(payload, dict):
                 raise ValueError("JSON record must be an object")
             record = CallRecord.model_validate(payload)
-        except (orjson.JSONDecodeError, ValidationError, ValueError, TypeError) as exc:
+        except ValidationError as exc:
+            summary = "; ".join(
+                f"{'.'.join(map(str, err['loc']))}: {err['msg']}" for err in exc.errors()[:5]
+            )
+            dlq.push(line_number=line_no, error=summary, raw_line=stripped)
+            dead_lettered += 1
+            continue
+        except (orjson.JSONDecodeError, ValueError, TypeError) as exc:
             dlq.push(line_number=line_no, error=str(exc), raw_line=stripped)
             dead_lettered += 1
             continue
