@@ -134,11 +134,17 @@ def strip_quoted_customer_speech(agent_text: str, customer_texts: Iterable[str] 
     return _QUOTE_SPAN_RE.sub(_maybe_strip, agent_text)
 
 
-def is_clause_negated(clause: str, match_start: int, window_tokens: int = 5) -> bool:
-    """Return True if a negation cue appears in the window right before match_start."""
+_CONTRAST_RE = re.compile(r"\b(?:but|however|yet|lekin|magar|aana)\b", re.IGNORECASE)
+
+
+def is_clause_negated(clause: str, match_start: int, window_tokens: int = 10) -> bool:
+    """Return True if a negation cue governs the local clause before match_start."""
     prefix = clause[:match_start]
     last_sep = max((prefix.rfind(ch) for ch in ".!?;"), default=-1)
     local_prefix = prefix[last_sep + 1 :]
+    contrast_matches = list(_CONTRAST_RE.finditer(local_prefix))
+    if contrast_matches:
+        local_prefix = local_prefix[contrast_matches[-1].end() :]
     tokens = re.findall(r"[\w']+", local_prefix.casefold())
     return any(tok in NEGATION_WORDS for tok in tokens[-window_tokens:])
 
