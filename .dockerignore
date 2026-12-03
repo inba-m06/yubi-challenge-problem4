@@ -1,0 +1,12 @@
+.git
+.venv
+venv
+__pycache__
+.pytest_cache
+.hypothesis
+artifacts
+out
+data_out
+*.pyc
+.env
+docs

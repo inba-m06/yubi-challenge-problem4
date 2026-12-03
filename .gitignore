@@ -1,0 +1,28 @@
+# Byte-compiled / Python caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.hypothesis/
+*.egg-info/
+build/
+dist/
+
+# Virtual environments
+.venv/
+venv/
+ENV/
+
+# Runtime artifacts & generated outputs
+artifacts/
+out/
+data_out/
+*.jsonl
+!tests/fixtures/*.jsonl
+report.html
+metrics.json
+
+# Secrets & env files
+.env
+*.pem
+*.key
