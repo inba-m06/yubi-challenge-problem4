@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from datetime import datetime, time, timedelta, timezone
+from functools import lru_cache
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -13,7 +14,12 @@ from yubi_voice_audit.redact.scrubber import (
     luhn_validate,
     verhoeff_validate,
 )
-from yubi_voice_audit.rules.helpers import build_violation, find_phrase_match, match_negation_aware
+from yubi_voice_audit.rules.helpers import (
+    _compile_phrase_group,
+    build_violation,
+    find_phrase_match,
+    match_negation_aware,
+)
 from yubi_voice_audit.rules.normalize import is_clause_negated, normalize_text, strip_quoted_customer_speech
 from yubi_voice_audit.rules.registry import register_rule
 from yubi_voice_audit.schemas import CallRecord, Violation
@@ -40,6 +46,7 @@ _FALLBACK_FIXED_ZONES: dict[str, timezone] = {
 }
 
 
+@lru_cache(maxsize=64)
 def _resolve_timezone(tz_name: str) -> Any:
     try:
         return ZoneInfo(tz_name)
@@ -122,9 +129,15 @@ def check_no_threats_harassment(call: CallRecord, params: dict[str, Any]) -> lis
 @register_rule("R06")
 def check_no_guaranteed_returns(call: CallRecord, params: dict[str, Any]) -> list[Violation]:
     """Detect guaranteed, risk-free, or assured return claims in investment pitches."""
-    cues = [normalize_text(p) for p in params.get("guarantee_cues", ())]
-    nouns = [normalize_text(p) for p in params.get("return_nouns", ())]
-    exclusions = [normalize_text(p) for p in params.get("benign_exclusions", ())]
+    cues_t = tuple(params.get("guarantee_cues", ()))
+    nouns_t = tuple(params.get("return_nouns", ()))
+    excl_t = tuple(params.get("benign_exclusions", ()))
+    pat_cues, _ = _compile_phrase_group(cues_t)
+    pat_nouns, _ = _compile_phrase_group(nouns_t)
+    pat_excl, _ = _compile_phrase_group(excl_t)
+    if pat_cues is None or pat_nouns is None:
+        return []
+
     customer_texts = [t.text for t in call.turns if t.speaker == "customer"]
     violations: list[Violation] = []
 
@@ -135,24 +148,20 @@ def check_no_guaranteed_returns(call: CallRecord, params: dict[str, Any]) -> lis
         norm = normalize_text(unquoted)
         if not norm:
             continue
-        for excl in exclusions:
-            if excl:
-                norm = norm.replace(excl, " ")
-        for cue in cues:
-            pos = norm.find(cue)
-            if pos < 0 or is_clause_negated(norm, pos):
+        if pat_excl is not None:
+            norm = pat_excl.sub(" ", norm)
+        for m in pat_cues.finditer(norm):
+            if is_clause_negated(norm, m.start(), match_end=m.end()):
                 continue
-            window = norm[max(0, pos - 45) : pos + len(cue) + 55]
-            if any(noun in window for noun in nouns) or (
-                call.call_type == "product_offer" and any(n in norm for n in nouns)
-            ):
+            window = norm[max(0, m.start() - 45) : m.end() + 55]
+            if pat_nouns.search(window) or (call.call_type == "product_offer" and pat_nouns.search(norm)):
                 violations.append(
                     build_violation(
                         "R06",
                         params,
                         turn_idx=turn.idx,
                         evidence=unquoted[:160],
-                        explanation=f"Prohibited guaranteed/risk-free return claim ('{cue}').",
+                        explanation=f"Prohibited guaranteed/risk-free return claim ('{m.group(0)}').",
                         default_severity="HIGH",
                     )
                 )

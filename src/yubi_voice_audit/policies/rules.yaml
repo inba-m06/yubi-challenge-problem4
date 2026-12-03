@@ -27,6 +27,14 @@ rules:
         - naan
         - pesugiren
         - pesuren
+        - मेरा नाम
+        - मैं
+        - बोल रहा
+        - बोल रही
+        - என் பெயர்
+        - நான்
+        - பேசுகிறேன்
+        - பேசுறேன்
       recording_markers:
         - may be recorded
         - being recorded
@@ -38,6 +46,11 @@ rules:
         - record ho rahi
         - record seiyappadum
         - record aagum
+        - रिकॉर्ड की जा सकती
+        - रिकॉर्ड हो रही
+        - रिकॉर्डिंग
+        - பதிவு செய்யப்படும்
+        - ரெக்கார்ட்
       account_detail_markers:
         - loan account
         - emi

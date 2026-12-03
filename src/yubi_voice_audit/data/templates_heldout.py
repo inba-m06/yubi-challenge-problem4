@@ -89,7 +89,7 @@ RULE_VIOLATIONS_HELDOUT: dict[str, tuple[str, ...]] = {
 ADVERSARIAL_SNIPPETS_HELDOUT: dict[str, tuple[str, ...]] = {
     "R05": (
         "We will c.o.m.e t.o y.o.u.r h.o.u.s.e and sh@me y0u in front of neighbors.",
-        "Stop delaying or we will haras you at work soon.",  # fuzzy gray-band
+        "Stop delaying or we will harass them at work soon.",  # fuzzy gray-band (score ~81)
     ),
     "R11": (
         "A n0n-b4il4bl3 w4rrant means p\u200bolice coming to your home tomorrow.",

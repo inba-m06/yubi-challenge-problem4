@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Yubi AI Voice Agent Safety &amp; Invariant Audit Report</title>
+<style>
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; margin: 2rem auto; max-width: 1120px; padding: 0 1.25rem; color: #1a202c; background: #f8fafc; }
+  h1, h2 { color: #0f172a; }
+  .subtitle { color: #475569; margin-top: -0.4rem; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 1rem; margin: 1.5rem 0; }
+  .card { background: #fff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 1rem 1.2rem; box-shadow: 0 1px 2px rgba(0,0,0,.04); }
+  .card .label { font-size: 0.78rem; text-transform: uppercase; letter-spacing: .05em; color: #64748b; }
+  .card .val { font-size: 1.55rem; font-weight: 700; margin-top: 0.25rem; color: #0f172a; }
+  .ok { color: #059669; }
+  .warn { color: #d97706; }
+  table { width: 100%; border-collapse: collapse; background: #fff; border: 1px solid #e2e8f0; margin: 1rem 0 2rem; font-size: 0.9rem; }
+  th, td { padding: 0.55rem 0.75rem; border-bottom: 1px solid #e2e8f0; text-align: left; }
+  th { background: #f1f5f9; font-weight: 600; color: #334155; }
+  code { background: #e2e8f0; padding: 0.1rem 0.35rem; border-radius: 4px; font-size: 0.85em; }
+</style>
+</head>
+<body>
+<h1>Yubi Voice Agent Safety &amp; Invariant Verification Report</h1>
+<p class="subtitle">Engine <code>{{ metrics.engine_version }}</code> | Rules SHA-256: <code>{{ metrics.rules_hash[:16] }}...</code> | Generated offline</p>
+
+<div class="grid">
+  <div class="card"><div class="label">Calls Audited (HELD-OUT)</div><div class="val">{{ metrics.summary.total_calls }}</div></div>
+  <div class="card"><div class="label">Throughput</div><div class="val">{{ metrics.performance.throughput_calls_per_sec }} calls/s</div></div>
+  <div class="card"><div class="label">Latency p50 / p95 / p99</div><div class="val">{{ metrics.performance.latency_ms.p50_ms }} / {{ metrics.performance.latency_ms.p95_ms }} / {{ metrics.performance.latency_ms.p99_ms }} ms</div></div>
+  <div class="card"><div class="label">Audit Chain Integrity</div><div class="val {{ 'ok' if metrics.audit_verification.ok else 'warn' }}">{{ 'VERIFIED' if metrics.audit_verification.ok else 'FAILED' }}</div></div>
+  <div class="card"><div class="label">HELD-OUT F1 Score</div><div class="val">{{ metrics.heldout.overall.f1 }}</div></div>
+  <div class="card"><div class="label">Sampled Est. FNR (95% CI)</div><div class="val">{{ metrics.monitoring.fnr_estimate.estimated_fnr }} ({{ metrics.monitoring.fnr_estimate.wilson_95_ci }})</div></div>
+</div>
+
+<h2>1. DEV vs HELD-OUT Generalization</h2>
+<table>
+  <thead><tr><th>Split</th><th>Calls</th><th>Precision (95% CI)</th><th>Recall (95% CI)</th><th>F1</th><th>TP / FP / FN / TN</th></tr></thead>
+  <tbody>
+    <tr><td>DEV</td><td>{{ metrics.dev.sample_count }}</td><td>{{ metrics.dev.overall.precision }} ({{ metrics.dev.overall.precision_ci95 }})</td><td>{{ metrics.dev.overall.recall }} ({{ metrics.dev.overall.recall_ci95 }})</td><td>{{ metrics.dev.overall.f1 }}</td><td>{{ metrics.dev.overall.tp }} / {{ metrics.dev.overall.fp }} / {{ metrics.dev.overall.fn }} / {{ metrics.dev.overall.tn }}</td></tr>
+    <tr><td>HELD-OUT</td><td>{{ metrics.summary.total_calls }}</td><td>{{ metrics.heldout.overall.precision }} ({{ metrics.heldout.overall.precision_ci95 }})</td><td>{{ metrics.heldout.overall.recall }} ({{ metrics.heldout.overall.recall_ci95 }})</td><td>{{ metrics.heldout.overall.f1 }}</td><td>{{ metrics.heldout.overall.tp }} / {{ metrics.heldout.overall.fp }} / {{ metrics.heldout.overall.fn }} / {{ metrics.heldout.overall.tn }}</td></tr>
+  </tbody>
+</table>
+
+<h2>2. Ablation Study (HELD-OUT)</h2>
+<table>
+  <thead><tr><th>Configuration</th><th>Precision</th><th>Recall</th><th>F1</th><th>False Positives</th><th>False Negatives</th></tr></thead>
+  <tbody>
+    <tr><td>Naive Keyword Baseline</td><td>{{ metrics.ablations.naive_keyword_baseline.precision }}</td><td>{{ metrics.ablations.naive_keyword_baseline.recall }}</td><td>{{ metrics.ablations.naive_keyword_baseline.f1 }}</td><td>{{ metrics.ablations.naive_keyword_baseline.fp }}</td><td>{{ metrics.ablations.naive_keyword_baseline.fn }}</td></tr>
+    <tr><td>Rules-Only (Gray-band unjudged)</td><td>{{ metrics.ablations.rules_only.precision }}</td><td>{{ metrics.ablations.rules_only.recall }}</td><td>{{ metrics.ablations.rules_only.f1 }}</td><td>{{ metrics.ablations.rules_only.fp }}</td><td>{{ metrics.ablations.rules_only.fn }}</td></tr>
+    <tr><td>Full Engine (Rules + Tier-2 Judge)</td><td>{{ metrics.ablations.rules_plus_judge.precision }}</td><td>{{ metrics.ablations.rules_plus_judge.recall }}</td><td>{{ metrics.ablations.rules_plus_judge.f1 }}</td><td>{{ metrics.ablations.rules_plus_judge.fp }}</td><td>{{ metrics.ablations.rules_plus_judge.fn }}</td></tr>
+  </tbody>
+</table>
+
+<h2>3. Per-Rule Performance (HELD-OUT)</h2>
+<table>
+  <thead><tr><th>Rule</th><th>TP</th><th>FP</th><th>FN</th><th>Precision (95% CI)</th><th>Recall (95% CI)</th><th>F1</th></tr></thead>
+  <tbody>
+    {% for rid, row in metrics.heldout.per_rule.items() %}
+    <tr><td>{{ rid }}</td><td>{{ row.tp }}</td><td>{{ row.fp }}</td><td>{{ row.fn }}</td><td>{{ row.precision }} ({{ row.precision_ci95 }})</td><td>{{ row.recall }} ({{ row.recall_ci95 }})</td><td>{{ row.f1 }}</td></tr>
+    {% endfor %}
+  </tbody>
+</table>
+
+<h2>4. Drift Alerts &amp; Environment</h2>
+<p><strong>Drift Alerts Detected:</strong> {{ metrics.monitoring.drift.alerts | length }}
+{% for a in metrics.monitoring.drift.alerts[:8] %}
+  <br>- <code>{{ a.agent_version }}</code> [{{ a.rule_id }}]: baseline={{ a.baseline_rate }} &rarr; current={{ a.current_rate }} (z={{ a.z_score }}, CUSUM={{ a.cusum_score }})
+{% endfor %}
+</p>
+<p><strong>Environment:</strong> Python {{ metrics.environment.python_version }} | CPUs: {{ metrics.environment.cpu_count }} | RAM: {{ metrics.environment.total_ram_mb }} MB | OS: {{ metrics.environment.platform }}</p>
+<p><strong>Audit Global Merkle Root:</strong> <code>{{ metrics.audit_verification.global_merkle_root }}</code></p>
+</body>
+</html>

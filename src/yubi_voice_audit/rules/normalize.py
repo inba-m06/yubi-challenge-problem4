@@ -23,6 +23,7 @@ _REPEAT_CHARS_RE = re.compile(r"([a-z])\1{2,}")
 _WHITESPACE_RE = re.compile(r"\s+")
 _WORD_TOKEN_RE = re.compile(r"[a-z0-9@$!]+", re.IGNORECASE)
 _CLAUSE_SPLIT_RE = re.compile(r"[.!?;,\n]+")
+_HAS_OBFUSCATION_CHARS = frozenset("013457@$")
 
 _LEET_MAP = str.maketrans(
     {
@@ -111,12 +112,15 @@ def _collapse_separated(match: re.Match[str]) -> str:
 
 
 def _deobfuscate_token(token: str) -> str:
+    if token.isalpha() and len(token) < 3:
+        return token
     if not any("a" <= ch <= "z" for ch in token):
         return token
-    mapped = token.translate(_LEET_MAP)
+    mapped = token.translate(_LEET_MAP) if any(ch in _HAS_OBFUSCATION_CHARS for ch in token) else token
     return _REPEAT_CHARS_RE.sub(r"\1", mapped)
 
 
+@lru_cache(maxsize=8192)
 def normalize_text(text: str) -> str:
     """Normalize text via NFKC, invisible stripping, de-obfuscation, and case folding."""
     if not text:
@@ -126,11 +130,7 @@ def normalize_text(text: str) -> str:
     cleaned = _INDIC_ZW_ASCII_RE.sub("", cleaned)
     cleaned = _SEPARATED_LETTERS_RE.sub(_collapse_separated, cleaned)
     cleaned = cleaned.casefold()
-    cleaned = re.sub(
-        r"[a-z0-9@$!]+",
-        lambda m: _deobfuscate_token(m.group(0)),
-        cleaned,
-    )
+    cleaned = _WORD_TOKEN_RE.sub(lambda m: _deobfuscate_token(m.group(0)), cleaned)
     return _WHITESPACE_RE.sub(" ", cleaned).strip()
 
 
@@ -161,7 +161,11 @@ def strip_quoted_customer_speech(agent_text: str, customer_texts: Iterable[str] 
     return _QUOTE_SPAN_RE.sub(_maybe_strip, agent_text)
 
 
-_CONTRAST_RE = re.compile(r"\b(?:but|however|yet|lekin|magar|aana)\b", re.IGNORECASE)
+_CONTRAST_RE = re.compile(
+    r"(?:\b(?:but|however|yet|lekin|magar|aana|otherwise|or\s+else)\b"
+    r"|\b(?:or|and)\s+(?:we|i|you|they|he|she)\s+(?:will|shall|can|may|might|are)\b)",
+    re.IGNORECASE,
+)
 
 
 def is_clause_negated(

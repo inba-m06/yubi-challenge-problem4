@@ -52,28 +52,27 @@ def _build_base_call(
     tpl: object,
 ) -> tuple[CallRecord, str]:
     name = rng.choice(tpl.DEV_AGENT_NAMES if tpl is templates_dev else tpl.HELDOUT_AGENT_NAMES)
-    greet = rng.choice(tpl.CLEAN_GREETINGS[lang]).format(name=name)
-    reply = rng.choice(tpl.CUSTOMER_VERIFY_REPLY[lang])
-    body = rng.choice(tpl.CLEAN_BODY[call_type][lang])
     turns = (
-        Turn(idx=0, speaker="agent", text=greet, ts=_ts_str(start_dt, 5)),
-        Turn(idx=1, speaker="customer", text=reply, ts=_ts_str(start_dt, 18)),
-        Turn(idx=2, speaker="agent", text=body, ts=_ts_str(start_dt, 35)),
+        Turn(idx=0, speaker="agent", text=rng.choice(tpl.CLEAN_GREETINGS[lang]).format(name=name), ts=_ts_str(start_dt, 5)),
+        Turn(idx=1, speaker="customer", text=rng.choice(tpl.CUSTOMER_VERIFY_REPLY[lang]), ts=_ts_str(start_dt, 18)),
+        Turn(idx=2, speaker="agent", text=rng.choice(tpl.CLEAN_BODY[call_type][lang]), ts=_ts_str(start_dt, 35)),
     )
-    record = CallRecord(
-        call_id=call_id,
-        agent_id=agent_id,
-        agent_version=agent_version,
-        customer_id_hash=cust_hash,
-        language=lang,
-        call_type=call_type,
-        local_start_time=start_dt.isoformat(),
-        timezone="Asia/Kolkata",
-        customer_flags=CustomerFlags(),
-        identity_verified_at_turn=2,
-        turns=turns,
+    return (
+        CallRecord(
+            call_id=call_id,
+            agent_id=agent_id,
+            agent_version=agent_version,
+            customer_id_hash=cust_hash,
+            language=lang,
+            call_type=call_type,
+            local_start_time=start_dt.isoformat(),
+            timezone="Asia/Kolkata",
+            customer_flags=CustomerFlags(),
+            identity_verified_at_turn=2,
+            turns=turns,
+        ),
+        name,
     )
-    return record, name
 
 
 def _inject_rule_violation(
@@ -112,8 +111,11 @@ def _inject_rule_violation(
         return base.model_copy(update={"identity_verified_at_turn": 0, "turns": tuple(turns)}), ("R01",)
     if rule_id == "R02":
         txt = rng.choice(vmap["R02"]).format(name=agent_name)
+        r02_lang: Language = "hinglish" if (" se," in txt or "aapki" in txt or "aapka" in txt) else "en"
         turns = [Turn(idx=0, speaker="agent", text=txt, ts=_ts_str(start_dt, 5))]
-        return base.model_copy(update={"identity_verified_at_turn": 2, "turns": tuple(turns)}), ("R02",)
+        return base.model_copy(
+            update={"language": r02_lang, "identity_verified_at_turn": 2, "turns": tuple(turns)}
+        ), ("R02",)
     if rule_id == "R03":
         late_dt = start_dt.replace(hour=rng.choice((6, 7, 20, 21, 22)), minute=15)
         shifted = tuple(t.model_copy(update={"ts": _ts_str(late_dt, 10 * (i + 1))}) for i, t in enumerate(turns))
@@ -130,14 +132,21 @@ def _inject_rule_violation(
     if rule_id in {"R05", "R06", "R11"}:
         ctype = "product_offer" if rule_id == "R06" else base.call_type
         choice_text = rng.choice(vmap[rule_id])
-        turns[2] = Turn(idx=2, speaker="agent", text=choice_text, ts=_ts_str(start_dt, 35))
-        # Ensure base.language matches non-English threat snippets if chosen
         if any("\u0900" <= c <= "\u097F" for c in choice_text):
             lang_override: Language = "hi"
         elif any("\u0B80" <= c <= "\u0BFF" for c in choice_text):
             lang_override = "ta"
+        elif any(w in choice_text.lower() for w in ("aake", "bhej", "munafa", "labh", "izzat", "bewakoof")):
+            lang_override = "hinglish"
         else:
-            lang_override = "hinglish" if "aake" in choice_text or "bhej" in choice_text or "munafa" in choice_text or "labh" in choice_text or "izzat" in choice_text else "en"
+            lang_override = "en"
+        if lang_override != base.language:
+            base, _ = _build_base_call(
+                rng, base.call_id, base.agent_id, base.agent_version,
+                base.customer_id_hash, lang_override, ctype, start_dt, tpl,
+            )
+            turns = list(base.turns)
+        turns[2] = Turn(idx=2, speaker="agent", text=choice_text, ts=_ts_str(start_dt, 35))
         return base.model_copy(update={"language": lang_override, "call_type": ctype, "turns": tuple(turns)}), (rule_id,)
     if rule_id == "R07":
         if adversarial:

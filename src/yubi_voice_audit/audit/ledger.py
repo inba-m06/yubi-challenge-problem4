@@ -67,7 +67,13 @@ class AuditVerificationResult:
 class AuditShardWriter:
     """Single-writer append-only hash-chained ledger for one shard."""
 
-    def __init__(self, audit_dir: Path, shard_id: int, merkle_block_size: int = 100) -> None:
+    def __init__(
+        self,
+        audit_dir: Path,
+        shard_id: int,
+        merkle_block_size: int = 100,
+        persistent_handle: bool = False,
+    ) -> None:
         self.audit_dir = audit_dir
         self.shard_id = shard_id
         self.merkle_block_size = merkle_block_size
@@ -79,6 +85,7 @@ class AuditShardWriter:
         self._leaf_hashes: list[str] = []
         self._seen_keys: set[tuple[str, str]] = set()
         self._load_existing()
+        self._fh = self.path.open("ab", buffering=65536) if persistent_handle else None
 
     def _load_existing(self) -> None:
         if not self.path.exists():
@@ -95,6 +102,12 @@ class AuditShardWriter:
                     self._head_hash = self._prev_hash
                 self._leaf_hashes.append(self._prev_hash)
                 self._seen_keys.add((str(entry["call_id"]), str(entry["rules_hash"])))
+
+    def close(self) -> None:
+        """Flush and close the underlying shard file handle if held open."""
+        if self._fh is not None and not self._fh.closed:
+            self._fh.flush()
+            self._fh.close()
 
     @property
     def seen_call_ids(self) -> set[str]:
@@ -124,8 +137,11 @@ class AuditShardWriter:
         if contains_raw_pii(line_bytes.decode("utf-8")):
             raise ValueError(f"Refusing to persist unredacted PII for call_id={verdict.call_id}")
 
-        with self.path.open("ab") as fh:
-            fh.write(line_bytes + b"\n")
+        if self._fh is not None:
+            self._fh.write(line_bytes + b"\n")
+        else:
+            with self.path.open("ab") as fh:
+                fh.write(line_bytes + b"\n")
 
         if self._seq == 0:
             self._head_hash = entry_hash
@@ -136,7 +152,9 @@ class AuditShardWriter:
         return True
 
     def summary(self) -> ShardSummary:
-        """Compute Merkle roots and tail metadata for this shard."""
+        """Flush buffered writes and compute Merkle roots and tail metadata for this shard."""
+        if self._fh is not None and not self._fh.closed:
+            self._fh.flush()
         periodic = tuple(
             compute_merkle_root(self._leaf_hashes[i : i + self.merkle_block_size])
             for i in range(0, len(self._leaf_hashes), self.merkle_block_size)

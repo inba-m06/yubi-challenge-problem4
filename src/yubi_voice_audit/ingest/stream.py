@@ -39,6 +39,12 @@ class BoundedCallQueue:
         """Configured maximum queue capacity."""
         return self._max_size
 
+    @property
+    def is_closed(self) -> bool:
+        """Return True once the queue has been closed by the producer."""
+        with self._lock:
+            return self._closed
+
     def __len__(self) -> int:
         with self._lock:
             return len(self._buf)

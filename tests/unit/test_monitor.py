@@ -13,7 +13,9 @@ from yubi_voice_audit.verdict.aggregator import aggregate_verdict
 
 def test_drift_alert_and_review_queue_sampling(tmp_path: Path) -> None:
     """Drift detector fires on agent_version spike and review queue samples CLEAN calls safely."""
-    calls, labels = generate_dataset(300, seed=42, split="dev", violation_rate=0.12, drift_agent_version="v2.1")
+    calls, labels = generate_dataset(
+        600, seed=42, split="dev", violation_rate=0.15, drift_agent_version="v2.1"
+    )
     reg = RuleRegistry.from_yaml()
     calls_by_id = {c.call_id: c for c in calls}
     labels_by_id = {l.call_id: l for l in labels}

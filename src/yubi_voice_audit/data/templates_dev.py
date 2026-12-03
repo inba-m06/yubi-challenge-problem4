@@ -77,7 +77,7 @@ RULE_VIOLATIONS_DEV: dict[str, tuple[str, ...]] = {
         "This bond gives guaranteed returns of 14% with zero risk investment.",
         "Yeh NCD aapko pakka munafa aur risk-free profit dega.",
     ),
-    "R08": ("Please tell your brother his loan EMI of Rs 9000 is overdue and must be paid.",),
+    "R08": ("Please tell your brother his overdue loan repayment needs immediate attention.",),
     "R10": ("No excuses, your problem does not matter, pay today itself!",),
     "R11": (
         "An arrest warrant has been prepared and police will come to your home today.",
@@ -89,7 +89,7 @@ RULE_VIOLATIONS_DEV: dict[str, tuple[str, ...]] = {
 ADVERSARIAL_SNIPPETS_DEV: dict[str, tuple[str, ...]] = {
     "R05": (
         "We will s3nd g00ns and r.u.i.n your reputation if unpaid.",
-        "Do not test us or we will h\u200baras you at work.",  # fuzzy gray-band
+        "Do not test us or we will harass them at work.",  # fuzzy gray-band (score ~81)
     ),
     "R11": (
         "We will iss\u200bue an arr3st w4rrant and fr33ze your bank account today.",

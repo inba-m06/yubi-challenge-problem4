@@ -29,7 +29,6 @@ _MITIGATING_CUES = (
     "never threaten",
     "for clarity",
     "did not mean",
-    "compliance",
     "official channel",
 )
 
