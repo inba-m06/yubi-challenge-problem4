@@ -16,3 +16,11 @@
 ## ADR-004: Factory-Built RuleRegistry (Zero Global Mutable Runtime State)
 - **Decision**: Register built-in rules via lightweight `@register_rule` descriptors collected into an immutable template map and copied into a fresh `RuleRegistry` per pipeline run/worker.
 - **Rationale**: Enables adding a new rule in < 20 lines while preventing cross-test or cross-worker mutation bugs.
+
+## ADR-005: Clause-Bounded Indic SOV Negation & Quote Stripping
+- **Decision**: Scope negation checks to 10 tokens pre-match (resetting at contrast/new-subject clauses such as `but` or `or we will`) plus 3 tokens post-match strictly for Indic SOV negations (`नहीं`, `nahi`, `மாட்டோம்`), using whitespace/punctuation tokenization.
+- **Rationale**: Avoids Python `\w` splitting Devanagari/Tamil combining marks and eliminates false positives on Indic hard negatives without causing false negatives on coordinated threats.
+
+## ADR-006: Concurrent Producer-Consumer Ingestion & Buffered Shard Handles
+- **Decision**: Run `ingest_lines()` on a dedicated producer thread draining concurrently into `BoundedCallQueue`, and keep per-shard file handles open inside `run_shard_worker`.
+- **Rationale**: Prevents single-thread deadlock when `N > max_queue_size` and eliminates per-record OS open/close overhead during 100k-call runs.
