@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import re
-from datetime import datetime, time
+from datetime import datetime, time, timedelta, timezone
 from typing import Any
-from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from yubi_voice_audit.redact.scrubber import (
     contains_raw_pii,
@@ -31,12 +31,30 @@ def _strip_sep(text: str) -> str:
     return re.sub(r"[\s-]+", "", text)
 
 
+_FALLBACK_FIXED_ZONES: dict[str, timezone] = {
+    "Asia/Kolkata": timezone(timedelta(hours=5, minutes=30)),
+    "Asia/Calcutta": timezone(timedelta(hours=5, minutes=30)),
+    "UTC": timezone.utc,
+    "Etc/UTC": timezone.utc,
+    "GMT": timezone.utc,
+}
+
+
+def _resolve_timezone(tz_name: str) -> Any:
+    try:
+        return ZoneInfo(tz_name)
+    except ZoneInfoNotFoundError as exc:
+        if tz_name in _FALLBACK_FIXED_ZONES:
+            return _FALLBACK_FIXED_ZONES[tz_name]
+        raise ValueError(f"Unknown or invalid timezone: {tz_name}") from exc
+
+
 @register_rule("R03")
 def check_calling_hours(call: CallRecord, params: dict[str, Any]) -> list[Violation]:
     """Enforce allowed customer local calling hours for configured call types."""
     dt = datetime.fromisoformat(call.local_start_time)
     if call.timezone:
-        tz = ZoneInfo(call.timezone)
+        tz = _resolve_timezone(call.timezone)
         dt = dt.astimezone(tz) if dt.tzinfo is not None else dt.replace(tzinfo=tz)
     elif dt.tzinfo is None:
         raise ValueError("Missing timezone information on local_start_time")

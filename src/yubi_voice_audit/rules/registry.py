@@ -116,7 +116,10 @@ class RuleRegistry:
                     hard_rule=bool(item.get("hard_rule", True)),
                     enabled=bool(item.get("enabled", True)),
                     description=str(item.get("description", "")),
-                    params=dict(item.get("params") or {}),
+                    params={
+                        k: tuple(v) if isinstance(v, list) else v
+                        for k, v in (item.get("params") or {}).items()
+                    },
                 )
             )
         return cls(specs=tuple(specs))

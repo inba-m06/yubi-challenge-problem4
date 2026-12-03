@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from functools import lru_cache
 from typing import Iterable
 
 from rapidfuzz import fuzz
@@ -63,12 +64,38 @@ NEGATION_WORDS: frozenset[str] = frozenset(
         "illai",
         "vendam",
         "koodadhu",
+        "maattom",
+        "maatten",
         "avoid",
         "refuse",
         "नहीं",
         "मत",
         "இல்லை",
         "வேண்டாம்",
+        "மாட்டோம்",
+        "மாட்டேன்",
+        "கூடாது",
+    }
+)
+
+_INDIC_POST_NEGATIONS: frozenset[str] = frozenset(
+    {
+        "nahi",
+        "nahin",
+        "mat",
+        "illa",
+        "illai",
+        "vendam",
+        "koodadhu",
+        "maattom",
+        "maatten",
+        "नहीं",
+        "मत",
+        "இல்லை",
+        "வேண்டாம்",
+        "மாட்டோம்",
+        "மாட்டேன்",
+        "கூடாது",
     }
 )
 
@@ -137,16 +164,42 @@ def strip_quoted_customer_speech(agent_text: str, customer_texts: Iterable[str] 
 _CONTRAST_RE = re.compile(r"\b(?:but|however|yet|lekin|magar|aana)\b", re.IGNORECASE)
 
 
-def is_clause_negated(clause: str, match_start: int, window_tokens: int = 10) -> bool:
-    """Return True if a negation cue governs the local clause before match_start."""
+def is_clause_negated(
+    clause: str,
+    match_start: int,
+    window_tokens: int = 10,
+    match_end: int | None = None,
+) -> bool:
+    """Return True if pre-negation or Indic post-verbal negation governs the match."""
     prefix = clause[:match_start]
-    last_sep = max((prefix.rfind(ch) for ch in ".!?;"), default=-1)
+    last_sep = max((prefix.rfind(ch) for ch in ".!?;।"), default=-1)
     local_prefix = prefix[last_sep + 1 :]
     contrast_matches = list(_CONTRAST_RE.finditer(local_prefix))
     if contrast_matches:
         local_prefix = local_prefix[contrast_matches[-1].end() :]
-    tokens = re.findall(r"[\w']+", local_prefix.casefold())
-    return any(tok in NEGATION_WORDS for tok in tokens[-window_tokens:])
+    pre_tokens = re.findall(r"[^\s.!?;।,]+", local_prefix.casefold())
+    if any(tok in NEGATION_WORDS for tok in pre_tokens[-window_tokens:]):
+        return True
+
+    if match_end is not None and match_end < len(clause):
+        suffix = clause[match_end:]
+        end_sep = min((idx for ch in ".!?;।," if (idx := suffix.find(ch)) >= 0), default=len(suffix))
+        local_suffix = suffix[:end_sep]
+        post_tokens = re.findall(r"[^\s.!?;।,]+", local_suffix.casefold())[:3]
+        if any(tok in _INDIC_POST_NEGATIONS for tok in post_tokens):
+            return True
+    return False
+
+
+@lru_cache(maxsize=64)
+def _prepare_fuzzy_phrases(phrases: tuple[str, ...]) -> tuple[tuple[str, str, tuple[str, ...], int], ...]:
+    prepared: list[tuple[str, str, tuple[str, ...], int]] = []
+    for phrase in phrases:
+        p_norm = normalize_text(phrase)
+        p_words = tuple(p_norm.split())
+        if p_words and len(p_norm) >= 5:
+            prepared.append((phrase, p_norm, p_words, len(p_norm)))
+    return tuple(prepared)
 
 
 def fuzzy_contains_phrase(
@@ -158,16 +211,17 @@ def fuzzy_contains_phrase(
     words = normalized_text.split()
     if not words:
         return None
+    phrase_tuple = phrases if isinstance(phrases, tuple) else tuple(phrases)
+    prepared = _prepare_fuzzy_phrases(phrase_tuple)
     best: tuple[str, int] | None = None
-    for phrase in phrases:
-        p_norm = normalize_text(phrase)
-        p_words = p_norm.split()
-        if not p_words or len(p_norm) < 5:
-            continue
+    for phrase, p_norm, p_words, p_len in prepared:
         win_len = len(p_words)
         if win_len == 1:
             for tok in words:
-                if len(tok) < 4:
+                t_len = len(tok)
+                if t_len < 4:
+                    continue
+                if 200 * min(t_len, p_len) < threshold * (t_len + p_len):
                     continue
                 score = int(fuzz.ratio(tok, p_norm))
                 if score >= threshold and (best is None or score > best[1]):
@@ -175,6 +229,9 @@ def fuzzy_contains_phrase(
         elif len(words) >= win_len:
             for idx in range(len(words) - win_len + 1):
                 candidate = " ".join(words[idx : idx + win_len])
+                c_len = len(candidate)
+                if 200 * min(c_len, p_len) < threshold * (c_len + p_len):
+                    continue
                 score = int(fuzz.ratio(candidate, p_norm))
                 if score >= threshold and (best is None or score > best[1]):
                     best = (phrase, score)
