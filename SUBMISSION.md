@@ -2,35 +2,49 @@
 **Candidate Name:** Inbanathan M
 **Institution & Roll Identifier:** Madras Institute of Technology, Anna University | 2023503538
 **GitHub Repository Link:** https://github.com/inba-m06/yubi-challenge-problem4
-**Target Commit Hash:** [FINAL_FROZEN_COMMIT_SHA]
+**Target Commit Hash:** 899da59
 
 ## 1. Problem Definition
-Autonomous voice agents running 100,000 daily loan servicing, KYC, collection, and bond calls across English, Hindi, Tamil, and Hinglish pose regulatory (RBI, TRAI DND) and privacy risks. Auditing at scale demands deterministic, fail-closed checks of stateless rules (calling hours, threats, PII leaks) and stateful cross-turn/cross-call invariants (disclosure order, unverified leaks, opt-out, prompt injection) with tamper-evident logs and zero persisted PII.
+Imagine an AI voice agent making 100,000 daily loan servicing, KYC, collection, and bond calls across English, Hindi, Tamil, and Hinglish. One bad call—a threat, leaked balance, or 10 pm call—breaches RBI Fair Practices or TRAI DND rules. The auditor must be deterministic and fail-closed, catch single-turn and cross-turn/cross-call violations, persist zero raw PII, and write a tamper-evident ledger.
 
-## 2. Solution Approach
-Workflow: (1) stream calls into `python -m yubi_voice_audit run` (or `POST /audit`); (2) validate and deduplicate calls via a bounded backpressure queue, routing PII-scrubbed malformed lines to `dlq.jsonl`; (3) evaluate 14 YAML rules across sharded workers; (4) send only gray-band hits to a Tier-2 judge; (5) append redacted verdicts to hash-chained shard ledgers; and (6) inspect drift alerts and `report.html`.
-**Trade-offs**: Deterministic regex/checksum/state-machine rules take priority over end-to-end LLMs, which add non-determinism, latency, and PII egress risk; an optional LLM operates strictly on redacted gray-band calls and never downgrades hard violations.
+## 2. Solution Approach with Use Case
+1. **Ingest (`ingest/`):** Calls stream via a concurrent `BoundedCallQueue`. Pydantic v2 validates schemas, deduplicates `call_id`, and writes PII-scrubbed malformed lines to `dlq.jsonl`.
+2. **Rank & Shard (`pipeline/`):** A pre-pass ranks daily customer attempts (`R13`) before routing calls via `blake2b(call_id) % N` to isolated workers.
+3. **Evaluate (`rules/`):** 14 declarative YAML rules (`policies/rules.yaml`) run as pure functions inside per-rule exception boundaries.
+4. **Judge & Verdict (`judge/`, `verdict/`):** Hard hits force `VIOLATION`; rule errors force `NEEDS_REVIEW`. Only gray-band hits (`0.45..0.85`) pass a redacted call to Tier-2 `Judge.score()`.
+5. **Scrub, Chain & Report (`redact/`, `audit/`, `monitor/`, `report/`):** Redacted verdicts append to per-shard SHA-256 chains with Merkle roots, drive CUSUM/z-score drift alerts and FNR sampling, and output `metrics.json` and `report.html`.
+
+**Main trade-off:** I chose deterministic rules and Verhoeff/Luhn checksums over auditing every call with an LLM. LLMs are slow, costly at 100k/day, non-deterministic, and risk PII egress, so an optional LLM sees only redacted gray-band calls and never downgrades hard hits.
 
 ## 3. User Interface Design
-A `rich` CLI (`run`, `generate`, `verify-audit`, `benchmark`, `report`) generates self-contained `report.html` and `metrics.json`. An optional FastAPI service (`api.py`) exposes `/audit`, `/health`, `/metrics` (Prometheus), and a static tester outside `make run`.
+A `rich` CLI (`python -m yubi_voice_audit run|generate|verify-audit|benchmark|report`, wrapped by `make run`) outputs KPIs, `metrics.json`, and offline `report.html`. An optional FastAPI service (`api.py`) exposes `/audit`, `/health`, `/metrics`, and a static tester outside `make run`.
 
 ## 4. System Architecture & Technical Approach
-Given call $c=(m,\langle t_0,\dots,t_{k-1}\rangle)$ and policy digest $h_{\mathcal{R}}=\text{SHA-256}(\text{canonical}(\mathcal{R}))$, each pure rule $r_i(c,\theta_i)\to\mathcal{V}_i$ runs isolated. Hard hits ($\text{hard}\land\text{conf}\ge 0.85$) force `VIOLATION`; rule errors force `NEEDS_REVIEW`; gray-band hits ($[0.45,0.85)$) call `Judge.score(redact(c), hits)`.
-- **Normalization & Redaction**: NFKC, zero-width/leetspeak folding, `rapidfuzz` length-pruned matching, quote stripping, and Indic SOV pre/post-negation (`normalize.py`); Verhoeff Aadhaar and Luhn card checksums (`scrubber.py`), including cross-turn PII.
-- **Sharding & Ledger**: Pre-ranked `R13` daily attempts keep `blake2b(call_id)%N` shards deterministic; single shard writers append `SHA-256(prev_hash||canonical_json(record))` and periodic Merkle roots (`manifest.json`).
+Given call $c=(m,\langle t_0,\dots,t_{k-1}\rangle)$ and policy digest $h_{\mathcal{R}}=\text{SHA-256}(\text{canonical}(\mathcal{R}))$, each rule $r_i(c,\theta_i)$ returns redacted violations with confidence $\alpha\in[0,1]$. Hard hits (`hard_rule` $\land\ \alpha\ge0.85$) force `VIOLATION`; errors force `NEEDS_REVIEW`.
+- **Multilingual normalization & redaction:** NFKC, zero-width/leetspeak folding (alphabetic tokens only so amounts stay intact), quote stripping, Indic pre/post-negation (`normalize.py`), length-pruned `rapidfuzz`, and Verhoeff/Luhn + cross-turn PII checks (`scrubber.py`).
+- **Tamper-evident ledger:** Single shard writers append `SHA-256(prev_hash || canonical_json(record))` and periodic Merkle roots (`manifest.json`), detecting edits, inserts, middle/tail deletions, and reordering without locks.
 
 ## 5. Invariants, Concurrency & Edge Conditions
-Nine explicit invariants (`tests/invariants/test_invariants.py`) and Hypothesis property tests (`tests/property/test_properties.py`) verify: fail-closed recall and exception handling (`I1`), exactly-once processing across duplicates, shuffles, and simulated worker crashes (`I2`), byte-identical determinism across 1 vs 4 workers (`I3`), tamper/delete/reorder/insert detection (`I4`), zero raw PII on disk (`I5`), idempotent batch reprocessing (`I6`), bounded queue depth under 10x bursts (`I7`), rule isolation (`I8`), and judge downgrade prevention (`I9`). Edge tests cover empty/1-turn/500-turn transcripts, null fields, invalid timezones, emoji, RTL marks, and `08:00`/`19:00` boundaries.
+`tests/invariants/` and `tests/property/` prove 9 invariants: fail-closed recall=1.0 on deterministic hard rules and `NEEDS_REVIEW` on errors (`I1`, `I8`); exactly-once verdicts across duplicates, shuffles, and crashes (`I2`); byte-identical output for 1 vs 4 workers (`I3`); tamper/delete/reorder/insert detection (`I4`); zero raw PII on disk (`I5`); idempotent reruns (`I6`); bounded queue under 10x bursts (`I7`); and judge safety (`I9`). Edge tests cover empty/1/500-turn transcripts, nulls, invalid timezones, emoji, RTL, `08:00`/`19:00` bounds, and Hypothesis fuzzing.
 
-## 6. Empirical Benchmarks
-Measured offline on Python `3.11.9`, `8` CPUs, `16,186 MB` RAM (`Windows-10-10.0.26300-SP0`), `8` shards, using `metrics.json` from the 100,000-call benchmark:
-- **Throughput & Latency (100,000 HELD-OUT calls)**: `91.58s` pipeline (`1,091.96 calls/s`), `mean = 5.93 ms`, `p50 = 5.45 ms`, `p95 = 9.35 ms`, `p99 = 13.51 ms`. Audit chain verified (`100,000` records, Merkle root `b73cc931...`).
-- **DEV (5k) vs HELD-OUT (100k)**: Both splits achieved `Precision = 1.0000`, `Recall = 1.0000`, `F1 = 1.0000` (HELD-OUT 95% Wilson CI `[0.9999, 1.0]`). Note: `1.0` reflects bounded synthetic template variation; production ASR noise and unseen phrasing motivate continuous monitoring.
-- **Ablation (5k HELD-OUT)**: Naive keywords (`P=0.5585, R=0.3393, F1=0.4222`, `298 FP, 734 FN`) vs Rules-Only (`P=1.0, R=0.9874, F1=0.9937`, `14 NEEDS_REVIEW`) vs Rules+Judge (`P=1.0, R=1.0, F1=1.0`).
-- **Monitoring**: Drift detector caught `v2.1` spike (`0.2214 -> 0.4417`, `z=67.45`, `CUSUM=4258.36`); stratified `CLEAN` sample (`n=3,618`) yielded `0` FNs (`FNR=0.0`, CI `[0.0, 0.0011]`).
+## 6. Empirical Benchmarks & Performance Metrics
+**Environment:** Python `3.11.9`, `8` CPUs, `16,186 MB` RAM (`Windows-10-10.0.26300-SP0`), `8` shards; 100k/day averages `1.16 calls/s` (`11.57` 10x burst).
+- **100k HELD-OUT:** `91.58s` pipeline (`1,091.96 calls/s`), `p50=5.45ms`, `p95=9.35ms`, `p99=13.51ms`; audit chain verified (`100,000` records). **10k run:** `17.79s` (`< 3 min`).
+- **DEV (5k) & HELD-OUT (100k):** `P=1.0000, R=1.0000, F1=1.0000` (CI `[0.9999, 1.0]`). *Caveat:* synthetic templates are cleaner than real ASR noise, requiring continuous review sampling.
+- **Ablation (5k HELD-OUT):** Naive keywords (`P=0.5585, R=0.3393, F1=0.4222`, `298 FP, 734 FN`) vs Rules-Only (`P=1.0, R=0.9874, F1=0.9937`, `14 NEEDS_REVIEW`) vs Rules+Judge (`P=1.0, R=1.0, F1=1.0`).
+- **Monitoring:** Detected `v2.1` drift (`0.2214 -> 0.4417`, `z=67.452`, `CUSUM=4258.357`); `3,618` sampled `CLEAN` calls gave `0` FNs (`FNR=0.0`, CI `[0.0, 0.0011]`).
 
 ## 7. Trade-Off Analysis & Scalability Limits
-Baseline 100k/day averages `1.16 calls/s` (`11.57 calls/s` at 10x burst), leaving ~94x headroom. At 10x scale (`1M calls/day`), bottlenecks shift to single-process JSONL ingestion, global `R13` sorting, local disk writes, and synchronous LLM latency. Remediation: partition Kafka by `customer_id_hash`, run stateless Kubernetes rule workers, anchor per-partition audit chains to object storage, and offload gray-band LLM calls to an async dead-lettered worker tier.
+At `1,091.96 calls/s` (~94x burst headroom), scaling to **1M calls/day** (~116 calls/s burst) hits single-node JSONL ingestion, global `R13` sorting, disk flushes, and LLM latency. Remediation: Kafka partitioned by `customer_id_hash`, stateless Kubernetes rule pods, S3/GCS Merkle-anchored chains, async LLM queue, and Parquet/ClickHouse sink.
 
 ## 8. AI Assistance Audit Log
-Built with **Google Antigravity (Gemini 4 Hydrogen)**; full log in `docs/AI_AUDIT_NOTES.md`. Real bugs caught during verification and fixed: (1) substring `rs` in `"First"` triggered currency skip on split-PII redaction; (2) `ZoneInfo("Asia/Kolkata")` crashed without OS `tzdata`; (3) Indic SOV post-verbal negation (`"धमकी नहीं देंगे"`) and combining vowel marks broke `\w` negation checks; (4) Pydantic `ValidationError` leaked raw PAN/Aadhaar into `dlq.jsonl`; (5) `BoundedCallQueue(4096)` deadlocked synchronously at 10,000 calls until split into producer/consumer threads; (6) `or we will` bled negation across clauses and `"compliance"` in Turn 0 misled the heuristic judge.
+Logged in `docs/AI_AUDIT_NOTES.md`:
+
+| Who | Contribution |
+|---|---|
+| Me (Inbanathan M) | Picked Problem 4, deterministic fail-closed design, 14 rules, invariants `I1`–`I9`, 1M/day plan; ran tests/benchmarks and verified fixes |
+| Google Antigravity (Gemini) | Implemented pipeline, rules, ledger, generators, tests; diagnosed failing tests |
+| Claude | Reviewed architecture/trade-offs, explained codebase for defense, refined plain wording |
+| ChatGPT | Brainstormed edge cases, test ideas, and wording feedback |
+
+Bugs diagnosed and fixed: (1) `rs` inside `"First"` skipped split-PII redaction (`\b` fixed); (2) `ZoneInfo("Asia/Kolkata")` crashed without OS `tzdata` (cached offset fallback); (3) Hindi `"धमकी नहीं देंगे"` broke `\w` and pre-negation (whitespace tokens + 3-token Indic post-negation); (4) `ValidationError` leaked raw PAN/Aadhaar to `dlq.jsonl` (stripped `input_value` + redacted errors); (5) `BoundedCallQueue(4096)` deadlocked at 10k calls (concurrent producer thread); (6) `or we will` bled negation and `"compliance"` misled the heuristic judge.
