@@ -56,7 +56,12 @@ yubi-challenge-problem4/
 ├── docs/
 │   ├── AI_AUDIT_NOTES.md
 │   ├── DECISIONS.md
-│   └── DEFENSE.md
+│   ├── DEFENSE.md
+│   └── screenshots/
+│       ├── api_inspector.png
+│       ├── docker_tests.jpg
+│       ├── report_drift.png
+│       └── report_overview.png
 ├── src/yubi_voice_audit/
 │   ├── api.py              # Optional FastAPI (/audit, /health, /metrics, static UI)
 │   ├── cli.py              # run | generate | verify-audit | benchmark | report
@@ -88,9 +93,25 @@ yubi-challenge-problem4/
 
 ## 100k/Day Baseline & 10x (1M/Day) Scale Analysis
 
-- **100k/day baseline**: Averages **1.16 calls/s** (`11.57 calls/s` at 10x burst), ~3–5 turns/call. On an 8-core Windows machine, the engine processed **100,000 calls in 91.58s** (**1,091.96 calls/s**, `p50=5.45 ms`, `p99=13.51 ms`).
+- **100k/day baseline**: Averages **1.16 calls/s** (`11.57 calls/s` at 10x burst), ~3–5 turns/call.
+  - **Local Python 3.11.9 (8 CPUs, 16,186 MB RAM)**: **100,000 calls in 91.58s** (**1,091.96 calls/s**, `p50=5.45 ms`, `p95=9.35 ms`, `p99=13.51 ms`).
+  - **Offline Docker (`python:3.11.9-slim`, `--network=none`, 8 CPUs, 1,962 MB RAM)**: **100,000 calls at 728.03 calls/s** (`p50=3.91 ms`, `p95=8.27 ms`, `p99=11.36 ms`); `make run` (10k sample) completes in **17.09s** and `make docker-test` passes **57/57** tests in **15.34s–16.37s**.
 - **10x (1M/day, ~116 calls/s burst) bottlenecks & remediation**:
   1. *Single-process JSON ingestion & cross-call sort*: Partition Kafka topics by `customer_id_hash` (or Redis daily counters) feeding stateless K8s workers.
   2. *Local JSONL disk I/O & fsync*: Stream per-partition audit chains to append-only object/log storage with periodic Merkle root anchoring.
   3. *LLM judge tail latency*: Route gray-band calls asynchronously via a dedicated Tier-2 queue with circuit-breaker fallback to `NEEDS_REVIEW`.
   4. *Analytics scans*: Sink redacted verdicts into partitioned Parquet/ClickHouse tables for sliding-window drift queries.
+
+## Visual Verification & Screenshots
+
+### 100k Offline Benchmark Dashboard (`report.html`)
+![100k Benchmark Overview and Ablations](docs/screenshots/report_overview.png)
+
+### Continuous Drift Alerts (`v2.1`) & Audit Merkle Root
+![Drift Alerts and Global Merkle Root](docs/screenshots/report_drift.png)
+
+### Optional Live Auditor (`POST /audit`) with Automatic PII Redaction
+![FastAPI Single-Call Auditor with PII Redaction](docs/screenshots/api_inspector.png)
+
+### Offline Docker Test Suite (`--network=none`, 57/57 Passed)
+![Docker Offline Test Suite 57 Passed](docs/screenshots/docker_tests.jpg)
