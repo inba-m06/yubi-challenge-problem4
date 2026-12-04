@@ -9,7 +9,7 @@ ARTIFACTS_DIR ?= $(CURDIR)/artifacts
 
 run:
 	docker build -t $(IMAGE) .
-	mkdir -p "$(ARTIFACTS_DIR)"
+	mkdir -p "$(ARTIFACTS_DIR)" && chmod a+rwx "$(ARTIFACTS_DIR)"
 	docker run --rm --network=none -v "$(ARTIFACTS_DIR):/app/artifacts" $(IMAGE) \
 		python -m yubi_voice_audit run --sample-size $(SAMPLE_SIZE) --out /app/artifacts
 
@@ -25,7 +25,7 @@ docker-test:
 
 benchmark:
 	docker build -t $(IMAGE) .
-	mkdir -p "$(ARTIFACTS_DIR)/benchmark"
+	mkdir -p "$(ARTIFACTS_DIR)/benchmark" && chmod a+rwx "$(ARTIFACTS_DIR)/benchmark"
 	docker run --rm --network=none -v "$(ARTIFACTS_DIR)/benchmark:/app/artifacts" $(IMAGE) \
 		python -m yubi_voice_audit benchmark --calls $(BENCH_CALLS) --out /app/artifacts
 

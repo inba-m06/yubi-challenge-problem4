@@ -1,8 +1,8 @@
-# Problem 4 - AI Voice Agent Safety & Invariant Verification
+**Submission Header:** Problem 4 - AI Voice Agent Safety & Invariant Verification
 **Candidate Name:** Inbanathan M
-**Institution & Roll:** Madras Institute of Technology, Anna University | [ROLL NUMBER]
-**GitHub Link:** [GITHUB_URL]
-**Commit Hash:** [COMMIT_SHA]
+**Institution & Roll Identifier:** Madras Institute of Technology, Anna University | 2023503538
+**GitHub Repository Link:** https://github.com/inba-m06/yubi-challenge-problem4
+**Target Commit Hash:** [FINAL_FROZEN_COMMIT_SHA]
 
 ## 1. Problem Definition
 Autonomous voice agents running 100,000 daily loan servicing, KYC, collection, and bond calls across English, Hindi, Tamil, and Hinglish pose regulatory (RBI, TRAI DND) and privacy risks. Auditing at scale demands deterministic, fail-closed checks of stateless rules (calling hours, threats, PII leaks) and stateful cross-turn/cross-call invariants (disclosure order, unverified leaks, opt-out, prompt injection) with tamper-evident logs and zero persisted PII.
